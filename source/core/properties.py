@@ -30,7 +30,7 @@ def apply_texture_sockets_toggle(show: bool):
                             {
                                 "is_output": False,
                                 "name": s.name,
-                                "hash": s.get("hash", None),
+                                "hash": getattr(s, "evbh_hash", "") or None,
                             }
                         )
                         try:
@@ -43,7 +43,7 @@ def apply_texture_sockets_toggle(show: bool):
                             {
                                 "is_output": True,
                                 "name": s.name,
-                                "hash": s.get("hash", None),
+                                "hash": getattr(s, "evbh_hash", "") or None,
                             }
                         )
                         try:
@@ -51,13 +51,18 @@ def apply_texture_sockets_toggle(show: bool):
                         except Exception:
                             pass
                 if saved:
+                    import json
                     try:
-                        node[key] = saved
+                        node.evbh_saved_texture_sockets = json.dumps(saved)
                     except Exception:
                         pass
             else:
-                if key in node:
-                    saved = node[key]
+                import json
+                try:
+                    saved = json.loads(getattr(node, "evbh_saved_texture_sockets", "[]"))
+                except Exception:
+                    saved = []
+                if saved:
                     for info in saved:
                         try:
                             if info.get("is_output"):
@@ -70,13 +75,13 @@ def apply_texture_sockets_toggle(show: bool):
                                 )
                             if new_sock is not None and info.get("hash") is not None:
                                 try:
-                                    new_sock["hash"] = info.get("hash")
+                                    new_sock.evbh_hash = info.get("hash")
                                 except Exception:
                                     pass
                         except Exception:
                             pass
                     try:
-                        del node[key]
+                        node.evbh_saved_texture_sockets = "[]"
                     except Exception:
                         pass
 

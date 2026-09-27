@@ -95,9 +95,7 @@ def collect_result_mappings(node_tree, asset_name):
                             else ""
                         ),
                         "mod_socket_hash": (
-                            mod_socket.get("hash", "")
-                            if mod_socket and hasattr(mod_socket, "get")
-                            else ""
+                            getattr(mod_socket, "evbh_hash", "") if mod_socket else ""
                         ),
                         "asset_input_name": (
                             input_name
@@ -105,7 +103,7 @@ def collect_result_mappings(node_tree, asset_name):
                             else input_name[:2]
                         ),
                         "asset_input_hash": (
-                            a_input.get("hash", "") if hasattr(a_input, "get") else ""
+                            getattr(a_input, "evbh_hash", "") if a_input else ""
                         ),
                         "asset_input_class": (
                             input_name[2:].replace("_", "")

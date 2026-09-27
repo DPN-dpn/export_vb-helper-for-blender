@@ -49,7 +49,7 @@ class EVBH_OT_auto_link(Operator):
                         m,
                         out,
                         getattr(out.__class__, "bl_idname", ""),
-                        out.get("hash", None),
+                        getattr(out, "evbh_hash", "") or None,
                     )
                 )
 
@@ -58,7 +58,7 @@ class EVBH_OT_auto_link(Operator):
             asset_had_link = False
             for inp in list(a.inputs):
                 inp_type = getattr(inp.__class__, "bl_idname", "")
-                inp_hash = inp.get("hash", None)
+                inp_hash = getattr(inp, "evbh_hash", "") or None
                 if inp_hash is None:
                     continue
                 if inp.is_linked:
@@ -69,7 +69,7 @@ class EVBH_OT_auto_link(Operator):
                     if inp_type != out_type:
                         continue
                     if out_type == "EVBH_TextureSocket":
-                        out_hashes = out_sock.get("all_hashes", "")
+                        out_hashes = getattr(out_sock, "evbh_all_hashes", "")
                         if out_hashes:
                             hash_list = out_hashes.split(",")
                         else:
@@ -80,8 +80,8 @@ class EVBH_OT_auto_link(Operator):
                         if str(inp_hash) != str(out_hash):
                             continue
                     
-                    inp_cls = inp.get("classification", None)
-                    out_cls = out_sock.get("classification", None)
+                    inp_cls = getattr(inp, "evbh_classification", "") or None
+                    out_cls = getattr(out_sock, "evbh_classification", "") or None
                     if inp_cls is not None and out_cls is not None:
                         if str(inp_cls) != str(out_cls):
                             continue

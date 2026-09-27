@@ -1,9 +1,14 @@
 import bpy
 from bpy.types import NodeSocket
+from bpy.props import StringProperty
 
 
 class EVBH_GenericSocket(NodeSocket):
     socket_color = (0.6, 0.6, 0.6, 1.0)
+    
+    evbh_hash: StringProperty(name="Hash", default="")
+    evbh_classification: StringProperty(name="Classification", default="")
+    evbh_all_hashes: StringProperty(name="All Hashes", default="")
 
     def draw(self, context, layout, node, text):
         # 토글이 꺼져있으면 EVBH_TextureSocket은 그리지 않음
@@ -12,7 +17,7 @@ class EVBH_GenericSocket(NodeSocket):
             return
         
         slotLabel = text or self.name
-        hash_val = self.get("hash", "")
+        hash_val = self.evbh_hash
 
         row = layout.row(align=True)
         row.label(text=slotLabel)

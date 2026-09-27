@@ -1,5 +1,6 @@
 import bpy
 from bpy.types import Node
+from bpy.props import StringProperty
 
 
 class EVBH_ModFileNode(Node):
@@ -7,6 +8,8 @@ class EVBH_ModFileNode(Node):
     bl_label = "Mod File"
     bl_icon = "MATCLOTH"
     bl_width_default = 200
+    
+    evbh_saved_texture_sockets: StringProperty(name="Saved Texture Sockets", default="[]")
 
     @classmethod
     def poll(cls, ntree):
@@ -22,6 +25,8 @@ class EVBH_AssetSlotNode(Node):
     bl_label = ""
     bl_icon = "RNA"
     bl_width_default = 180
+    
+    evbh_saved_texture_sockets: StringProperty(name="Saved Texture Sockets", default="[]")
 
     @classmethod
     def poll(cls, ntree):

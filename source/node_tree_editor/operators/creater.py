@@ -80,7 +80,7 @@ def _create_asset_nodes(op, tree):
                 sock = node.inputs.new(socket_type, display)
                 socket_count += 1
                 try:
-                    sock["hash"] = str(hint_val)
+                    sock.evbh_hash = str(hint_val)
                 except Exception:
                     pass
 
@@ -93,8 +93,8 @@ def _create_asset_nodes(op, tree):
                 if ib_hint is None:
                     ib_hint = ""
                 try:
-                    sock["hash"] = str(ib_hint)
-                    sock["classification"] = str(c)
+                    sock.evbh_hash = str(ib_hint)
+                    sock.evbh_classification = str(c)
                 except Exception:
                     pass
 
@@ -142,8 +142,9 @@ def _create_asset_texture_sockets(node, comp):
             socket_label = f"IB_{classification}_{tex_name}"
 
             if not show_tex:
+                import json
                 try:
-                    saved = list(node.get(key, []))
+                    saved = json.loads(getattr(node, "evbh_saved_texture_sockets", "[]"))
                 except Exception:
                     saved = []
                 saved.append(
@@ -153,14 +154,14 @@ def _create_asset_texture_sockets(node, comp):
                         "hash": str(hv) if hv else None,
                     }
                 )
-                node[key] = saved
+                node.evbh_saved_texture_sockets = json.dumps(saved)
                 continue
 
             in_sock = node.inputs.new("EVBH_TextureSocket", socket_label)
             texture_count += 1
             if hv:
-                in_sock["hash"] = str(hv)
-            in_sock["classification"] = str(classification)
+                in_sock.evbh_hash = str(hv)
+            in_sock.evbh_classification = str(classification)
 
     return texture_count
 
@@ -479,9 +480,9 @@ def _create_mod_nodes(op, tree):
             out_sock = node.outputs.new(socket_type, socket_label)
             socket_count += 1
             if hash_val:
-                out_sock["hash"] = str(hash_val)
+                out_sock.evbh_hash = str(hash_val)
             if classification:
-                out_sock["classification"] = str(classification)
+                out_sock.evbh_classification = str(classification)
 
         # 모드 노드에 모드 텍스처 소켓 추가
         socket_count += _create_mod_texture_sockets(node, sections, _resolve_real_hash, _find_hash_recursive, _find_all_hashes_recursive)
@@ -641,8 +642,9 @@ def _create_mod_texture_sockets(node, sections, _resolve_real_hash, _find_hash_r
             show_tex = True
         key = "_evbh_saved_texture_sockets"
         if not show_tex:
+            import json
             try:
-                saved = list(node.get(key, []))
+                saved = json.loads(getattr(node, "evbh_saved_texture_sockets", "[]"))
             except Exception:
                 saved = []
             saved.append(
@@ -653,7 +655,7 @@ def _create_mod_texture_sockets(node, sections, _resolve_real_hash, _find_hash_r
                     "all_hashes": ",".join(all_hashes) if all_hashes else None,
                 }
             )
-            node[key] = saved
+            node.evbh_saved_texture_sockets = json.dumps(saved)
             continue
 
         # 소켓 생성 (중복 방지)
@@ -664,15 +666,14 @@ def _create_mod_texture_sockets(node, sections, _resolve_real_hash, _find_hash_r
             texture_count += 1
             
         if hash_val:
-            out_sock["hash"] = str(hash_val)
+            out_sock.evbh_hash = str(hash_val)
         if all_hashes:
-            out_sock["all_hashes"] = ",".join(all_hashes)
+            out_sock.evbh_all_hashes = ",".join(all_hashes)
         if classification:
-            out_sock["classification"] = str(classification)
+            out_sock.evbh_classification = str(classification)
         else:
             # If multiple classifications, we explicitly remove it so it links to all
-            if "classification" in out_sock:
-                del out_sock["classification"]
+            out_sock.evbh_classification = ""
 
     return texture_count
 
