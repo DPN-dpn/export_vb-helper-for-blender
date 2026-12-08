@@ -152,6 +152,7 @@ def _create_asset_texture_sockets(node, comp):
                         "is_output": False,
                         "name": socket_label,
                         "hash": str(hv) if hv else None,
+                        "classification": str(classification) if classification else None,
                     }
                 )
                 node.evbh_saved_texture_sockets = json.dumps(saved)
@@ -280,22 +281,22 @@ def _create_mod_nodes(op, tree):
                     if hv:
                         return hv
 
-            # CommandList 계열 섹션인 경우, 이 섹션을 run = <start_sec>로 호출하는 섹션을 찾아 재귀
-            if start_sec.lower().startswith("commandlist"):
-                for other_n, other_ls in sections.items():
-                    if other_n == start_sec:
+            # 이 섹션을 run = <start_sec>로 호출하는 상위 섹션을 찾아 재귀 (섹션명 대소문자 무시)
+            start_lower = start_sec.lower()
+            for other_n, other_ls in sections.items():
+                if other_n == start_sec:
+                    continue
+                for ln_r in other_ls:
+                    mm = re.match(r"^(?P<k>[^=]+)=\s*(?P<v>.+)$", ln_r)
+                    if not mm:
                         continue
-                    for ln_r in other_ls:
-                        mm = re.match(r"^(?P<k>[^=]+)=\s*(?P<v>.+)$", ln_r)
-                        if not mm:
-                            continue
-                        k_r = mm.group("k").strip().lower()
-                        v_r = mm.group("v").strip()
-                        v_clean_r = re.split(r";|#", v_r)[0].strip().strip('"')
-                        if k_r == "run" and v_clean_r == start_sec:
-                            hv2 = _find_hash_recursive(other_n, visited)
-                            if hv2:
-                                return hv2
+                    k_r = mm.group("k").strip().lower()
+                    v_r = mm.group("v").strip()
+                    v_clean_r = re.split(r";|#", v_r)[0].strip().strip('"').strip("'")
+                    if k_r == "run" and v_clean_r.lower() == start_lower:
+                        hv2 = _find_hash_recursive(other_n, visited)
+                        if hv2:
+                            return hv2
             return None
 
         def _find_all_hashes_recursive(start_sec, visited=None):
@@ -316,20 +317,20 @@ def _create_mod_nodes(op, tree):
                     if hv:
                         results.append(hv)
                         
-            if start_sec.lower().startswith("commandlist"):
-                for other_n, other_ls in sections.items():
-                    if other_n == start_sec:
+            start_lower = start_sec.lower()
+            for other_n, other_ls in sections.items():
+                if other_n == start_sec:
+                    continue
+                for ln_r in other_ls:
+                    mm = re.match(r"^(?P<k>[^=]+)=\s*(?P<v>.+)$", ln_r)
+                    if not mm:
                         continue
-                    for ln_r in other_ls:
-                        mm = re.match(r"^(?P<k>[^=]+)=\s*(?P<v>.+)$", ln_r)
-                        if not mm:
-                            continue
-                        k_r = mm.group("k").strip().lower()
-                        v_r = mm.group("v").strip()
-                        v_clean_r = re.split(r";|#", v_r)[0].strip().strip('"')
-                        if k_r == "run" and v_clean_r == start_sec:
-                            res = _find_all_hashes_recursive(other_n, visited)
-                            results.extend(res)
+                    k_r = mm.group("k").strip().lower()
+                    v_r = mm.group("v").strip()
+                    v_clean_r = re.split(r";|#", v_r)[0].strip().strip('"').strip("'")
+                    if k_r == "run" and v_clean_r.lower() == start_lower:
+                        res = _find_all_hashes_recursive(other_n, visited)
+                        results.extend(res)
             return results
 
         for sec_name, lines in sections.items():
@@ -354,8 +355,8 @@ def _create_mod_nodes(op, tree):
                 elif k == "type":
                     type_token = v
 
-            # type = Buffer 조건
-            if type_token != "Buffer":
+            # type = Buffer 조건 (대소문자 무시)
+            if (type_token or "").lower() != "buffer":
                 continue
 
             # 소켓 라벨은 filename 이나 섹션 이름
@@ -392,7 +393,7 @@ def _create_mod_nodes(op, tree):
                     elif v_check.startswith("ref "):
                         v_clean = v_clean[4:].strip()
 
-                    if v_clean == sec_name:
+                    if v_clean.lower() == sec_name.lower():
                         if k == "ib":
                             socket_type = "EVBH_IBSocket"
                             target_key = "ib"
@@ -574,7 +575,7 @@ def _create_mod_texture_sockets(node, sections, _resolve_real_hash, _find_hash_r
                 v = m.group("v").strip()
                 v_clean = re.split(r";|#", v)[0].strip().strip('"')
                 
-                if v_clean == sec_name:
+                if v_clean.lower() == sec_name.lower():
                     k_lower = k.lower()
                     found_hash = None
                     found_cls = None
@@ -653,6 +654,7 @@ def _create_mod_texture_sockets(node, sections, _resolve_real_hash, _find_hash_r
                     "name": socket_label,
                     "hash": str(hash_val) if hash_val else None,
                     "all_hashes": ",".join(all_hashes) if all_hashes else None,
+                    "classification": str(classification) if classification else None,
                 }
             )
             node.evbh_saved_texture_sockets = json.dumps(saved)

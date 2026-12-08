@@ -50,16 +50,17 @@ def create_ini_contents(op, need_sockets):
                     continue
                 val = m.group(1).strip()
                 val = re.split(r";|#", val)[0].strip().strip('"').strip("'")
-                val_base = os.path.basename(val)
+                val_norm = os.path.normpath(val).replace("\\", "/").lower()
+                val_base = os.path.basename(val_norm)
                 for s in sockets:
                     if not s:
                         continue
-                    s_base = os.path.basename(s)
-                    if s_base and (
-                        s_base == val_base
-                        or s_base in val_base
-                        or s in val
-                        or s.replace("\\", "/") in val
+                    s_norm = os.path.normpath(s).replace("\\", "/").lower()
+                    s_base = os.path.basename(s_norm)
+                    if s_norm == val_norm or (
+                        ("/" not in s_norm or "/" not in val_norm)
+                        and s_base
+                        and s_base == val_base
                     ):
                         initial.add(sec_name)
                         break
@@ -68,21 +69,29 @@ def create_ini_contents(op, need_sockets):
 
         # 재귀적 참조: 초기 섹션명을 값으로 참조하는 섹션들을 전부 포함
         found = set(initial)
+        found_lower = {nm.lower() for nm in found}
         changed = True
         kv_re = re.compile(r"^(?P<k>[^=]+)=(?P<v>.+)$")
         while changed:
             changed = False
-            for sec_name, lines in sections.items():
+            for sec_name in order:
                 if sec_name in found:
                     continue
-                for ln in lines or []:
+                lines = sections.get(sec_name, []) or []
+                for ln in lines:
                     m = kv_re.match(ln)
                     if not m:
                         continue
                     v = m.group("v").strip()
                     v_clean = re.split(r";|#", v)[0].strip().strip('"').strip("'")
-                    if v_clean in found:
+                    v_lower = v_clean.lower()
+                    if v_lower.startswith("copy "):
+                        v_lower = v_lower[5:].strip()
+                    elif v_lower.startswith("ref "):
+                        v_lower = v_lower[4:].strip()
+                    if v_lower in found_lower:
                         found.add(sec_name)
+                        found_lower.add(sec_name.lower())
                         changed = True
                         break
                 if changed:
@@ -90,13 +99,15 @@ def create_ini_contents(op, need_sockets):
 
         # 무조건 포함해야 하는 특수 섹션들 처리 (Constants, Present, Key~ 등)
         # 및 Present 내부의 CommandList 참조 확인
-        for sec_name, lines in sections.items():
+        for sec_name in order:
+            lines = sections.get(sec_name, []) or []
             sec_lower = sec_name.lower()
             if sec_lower == "constants" or sec_lower == "present" or sec_lower.startswith("key"):
                 found.add(sec_name)
-                
+                found_lower.add(sec_lower)
+
                 if sec_lower == "present":
-                    for ln in (lines or []):
+                    for ln in lines:
                         m = kv_re.match(ln)
                         if not m:
                             continue
@@ -107,10 +118,12 @@ def create_ini_contents(op, need_sockets):
                             if v_clean.lower().startswith("commandlist"):
                                 if v_clean in sections:
                                     found.add(v_clean)
+                                    found_lower.add(v_clean.lower())
                                 else:
-                                    for s_name in sections.keys():
+                                    for s_name in order:
                                         if s_name.lower() == v_clean.lower():
                                             found.add(s_name)
+                                            found_lower.add(s_name.lower())
                                             break
 
         # 원래 순서를 유지하여 new_sections/new_order에 추가
@@ -135,7 +148,8 @@ def create_exported_folder(op, export_parent, mod_path):
     try:
         os.makedirs(export_dir, exist_ok=True)
     except Exception as e:
-        raise op.report({"ERROR"}, f"내보내기 폴더 생성 실패: {export_dir} ({e})")
+        op.report({"ERROR"}, f"내보내기 폴더 생성 실패: {export_dir} ({e})")
+        raise
     return export_dir
 
 
@@ -342,9 +356,12 @@ class EVBH_OT_export_mod(Operator):
         ini_contents = replacer.replace_strings(self, ini_contents, matchings)
 
         # 내보내기 파일 생성 (matchings 사용해서 파일명 변경도 처리)
-        export_dir = create_exported_files(
-            self, export_path, mod_path, ini_contents, matchings, asset_name
-        )
+        try:
+            export_dir = create_exported_files(
+                self, export_path, mod_path, ini_contents, matchings, asset_name
+            )
+        except Exception:
+            return {"CANCELLED"}
 
         # 엵툵 내보내기
         from ...core.preferences import addon_module_name

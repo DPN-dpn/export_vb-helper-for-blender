@@ -256,28 +256,58 @@ def _fix_ini_strides_by_vb0(op, ini_path, mesh_strides_map):
         op.report({"WARNING"}, f"[ini stride] 읽기 실패: {ini_path} ({e})")
         return 0
 
+    def _match_mesh_key(mesh_name_part):
+        if not mesh_name_part:
+            return None
+        part_l = mesh_name_part.lower()
+        # 1) 정확히 일치하는 키 우선
+        for k in mesh_strides_map:
+            if k.lower() == part_l:
+                return k
+        # 2) 접두사 일치 중 가장 짧은 키 선택 (예: BodyA가 BodyAccessoryA보다 우선)
+        candidates = [k for k in mesh_strides_map if k.lower().startswith(part_l)]
+        return min(candidates, key=len) if candidates else None
+
+    # 단일 버퍼 여부 판별을 위해 ini 내에 명시적 Position/Blend/Texcoord 섹션이 있는 메시 접두사 수집
+    split_buffer_meshes = set()
+    for line in lines:
+        s = line.strip()
+        if s.startswith("["):
+            end = s.find("]")
+            sn = s[1:end] if end > 0 else s[1:]
+            if sn.lower().startswith("resource"):
+                body = sn[len("Resource"):]
+                body_l = body.lower()
+                for bt in ("texcoord", "blend", "position"):
+                    if body_l.endswith(bt):
+                        split_buffer_meshes.add(body[:-len(bt)].lower())
+                        break
+
     in_resource = False
     section_buf_type = None
     section_mesh_key = None
+    section_is_single_buf = False
     stride_line_idx = None
     stride_value = None
     changes = []
 
     def flush_section():
-        nonlocal stride_line_idx, stride_value, section_buf_type, section_mesh_key
-        if (
-            in_resource
-            and section_buf_type
-            and section_mesh_key
-            and stride_line_idx is not None
-        ):
-            correct = mesh_strides_map.get(section_mesh_key, {}).get(section_buf_type)
+        nonlocal stride_line_idx, stride_value, section_buf_type, section_mesh_key, section_is_single_buf
+        if in_resource and section_mesh_key and stride_line_idx is not None:
+            mesh_strides = mesh_strides_map.get(section_mesh_key, {})
+            if section_buf_type:
+                correct = mesh_strides.get(section_buf_type)
+            elif section_is_single_buf and mesh_strides:
+                correct = sum(mesh_strides.values())
+            else:
+                correct = None
             if correct and correct != stride_value:
                 changes.append((stride_line_idx, correct, stride_value))
         stride_line_idx = None
         stride_value = None
         section_buf_type = None
         section_mesh_key = None
+        section_is_single_buf = False
 
     for i, line in enumerate(lines):
         stripped = line.strip()
@@ -287,24 +317,23 @@ def _fix_ini_strides_by_vb0(op, ini_path, mesh_strides_map):
             sec_name = stripped[1:end] if end > 0 else stripped[1:]
             in_resource = sec_name.lower().startswith("resource")
             if in_resource:
-                # 버퍼 타입 판별 (Texcoord를 먼저 체크해 오탐 방지)
+                name_body = sec_name[len("Resource"):]
+                name_body_l = name_body.lower()
+                # 버퍼 타입 판별 (대소문자 무시, Texcoord를 먼저 체크해 오탐 방지)
                 section_buf_type = None
                 for buf in ("Texcoord", "Blend", "Position"):
-                    if buf in sec_name:
+                    if buf.lower() in name_body_l:
                         section_buf_type = buf
                         break
                 # 메시 키 판별: "Resource" + buf_type 제거 후 vb0 키와 매칭
-                # 예) "ResourceBelleSummerBodyTexcoord" → mesh_name_part = "BelleSummerBody"
-                # vb0 키 "BelleSummerBodyA".startswith("BelleSummerBody") → 매칭
-                name_body = sec_name[len("Resource"):] if sec_name.lower().startswith("resource") else sec_name
                 mesh_name_part = name_body
-                if section_buf_type:
-                    mesh_name_part = name_body[:-len(section_buf_type)] if name_body.endswith(section_buf_type) else name_body
-                section_mesh_key = max(
-                    (k for k in mesh_strides_map if k.startswith(mesh_name_part) and mesh_name_part),
-                    key=len,
-                    default=None,
-                )
+                if section_buf_type and name_body_l.endswith(section_buf_type.lower()):
+                    mesh_name_part = name_body[:-len(section_buf_type)]
+                elif not section_buf_type and not name_body_l.endswith("ib"):
+                    # Position/Blend/Texcoord 접미사가 없고 IB도 아닌 단일 버퍼 후보
+                    if name_body_l not in split_buffer_meshes:
+                        section_is_single_buf = True
+                section_mesh_key = _match_mesh_key(mesh_name_part)
             continue
         if not in_resource or stripped.startswith(";"):
             continue
@@ -407,8 +436,9 @@ def _parse_buf_groups_from_ini(ini_path):
             cur_buf_type = cur_mesh = cur_stride = cur_filename = None
             if in_resource:
                 name_body = sec_name[8:]  # "Resource" 제거 (8글자)
+                name_body_l = name_body.lower()
                 for bt in ("Texcoord", "Blend", "Position"):
-                    if name_body.endswith(bt):
+                    if name_body_l.endswith(bt.lower()):
                         cur_buf_type = bt
                         cur_mesh = name_body[:-len(bt)]
                         break

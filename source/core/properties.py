@@ -31,6 +31,8 @@ def apply_texture_sockets_toggle(show: bool):
                                 "is_output": False,
                                 "name": s.name,
                                 "hash": getattr(s, "evbh_hash", "") or None,
+                                "classification": getattr(s, "evbh_classification", "") or None,
+                                "all_hashes": getattr(s, "evbh_all_hashes", "") or None,
                             }
                         )
                         try:
@@ -44,6 +46,8 @@ def apply_texture_sockets_toggle(show: bool):
                                 "is_output": True,
                                 "name": s.name,
                                 "hash": getattr(s, "evbh_hash", "") or None,
+                                "classification": getattr(s, "evbh_classification", "") or None,
+                                "all_hashes": getattr(s, "evbh_all_hashes", "") or None,
                             }
                         )
                         try:
@@ -73,11 +77,22 @@ def apply_texture_sockets_toggle(show: bool):
                                 new_sock = node.inputs.new(
                                     "EVBH_TextureSocket", info.get("name", "Texture")
                                 )
-                            if new_sock is not None and info.get("hash") is not None:
-                                try:
-                                    new_sock.evbh_hash = info.get("hash")
-                                except Exception:
-                                    pass
+                            if new_sock is not None:
+                                if info.get("hash") is not None:
+                                    try:
+                                        new_sock.evbh_hash = str(info.get("hash"))
+                                    except Exception:
+                                        pass
+                                if info.get("classification") is not None:
+                                    try:
+                                        new_sock.evbh_classification = str(info.get("classification"))
+                                    except Exception:
+                                        pass
+                                if info.get("all_hashes") is not None:
+                                    try:
+                                        new_sock.evbh_all_hashes = str(info.get("all_hashes"))
+                                    except Exception:
+                                        pass
                         except Exception:
                             pass
                     try:

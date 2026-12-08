@@ -97,8 +97,10 @@ class EVBH_OT_DoUpdate(Operator):
             if addons_root:
                 addon_dir = os.path.join(addons_root, addon_name)
             else:
-                # 찾지 못하면 기존 동작(현재 애드온 폴더)으로 폴백
-                addon_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+                # 찾지 못하면 기존 동작(현재 애드온 루트 폴더)으로 폴백
+                addon_dir = os.path.dirname(
+                    os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+                )
 
             temp_dir = tempfile.mkdtemp(prefix="dpn_update_")
             zip_path = os.path.join(temp_dir, zip_name or "update.zip")

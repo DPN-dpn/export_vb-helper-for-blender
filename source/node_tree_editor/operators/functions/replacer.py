@@ -32,6 +32,7 @@ def replace_strings(op, ini_contents, matchings):
     # 토큰 매핑: 원문(cleaned) -> 토큰, 토큰 -> 최종 문자열(new_cleaned)
     token_for_cleaned = {}
     token_to_final = {}
+    repl_use_counts = {}
 
     op.report(
         {"INFO"}, f"replace_strings 시작: 섹션={len(order)}, 매칭파일={len(matchings)}"
@@ -61,7 +62,8 @@ def replace_strings(op, ini_contents, matchings):
                 quote = inner[0]
                 inner = inner[1:-1]
 
-            val_base = os.path.basename(inner)
+            inner_norm = os.path.normpath(inner).replace("\\", "/").lower()
+            val_base = os.path.basename(inner_norm)
 
             found_repl = None
             for mod_name, mobj in (matchings or {}).items():
@@ -70,19 +72,23 @@ def replace_strings(op, ini_contents, matchings):
                 for orig in sockets:
                     if not orig:
                         continue
-                    orig_base = os.path.basename(orig)
+                    orig_norm = os.path.normpath(orig).replace("\\", "/").lower()
+                    orig_base = os.path.basename(orig_norm)
                     if not orig_base:
                         continue
-                    if (
-                        orig_base == val_base
-                        or orig_base in val_base
-                        or orig in inner
-                        or orig.replace("\\", "/") in inner
+                    if orig_norm == inner_norm or (
+                        ("/" not in orig_norm or "/" not in inner_norm)
+                        and orig_base == val_base
                     ):
-                        found_repl = repls.get(orig) or repls.get(orig_base)
-                        if found_repl:
-                            if isinstance(found_repl, list):
-                                found_repl = found_repl[0]
+                        raw_repl = repls.get(orig) or repls.get(os.path.basename(orig))
+                        if raw_repl:
+                            if isinstance(raw_repl, list):
+                                use_key = (mod_name, orig)
+                                idx = repl_use_counts.get(use_key, 0)
+                                repl_use_counts[use_key] = idx + 1
+                                found_repl = raw_repl[min(idx, len(raw_repl) - 1)]
+                            else:
+                                found_repl = raw_repl
                             break
                 if found_repl:
                     break
@@ -97,12 +103,10 @@ def replace_strings(op, ini_contents, matchings):
 
             new_cleaned = f"{quote}{new_base}{quote}" if quote else new_base
 
-            # cleaned 문자열에 대한 토큰 생성(이미 있으면 재사용)
-            if cleaned not in token_for_cleaned:
-                tok = f"__EVBH_FILE_TOKEN_{uuid.uuid4().hex}__"
-                token_for_cleaned[cleaned] = tok
-                token_to_final[tok] = new_cleaned
-            tok = token_for_cleaned[cleaned]
+            # 각 filename 라인별로 독립 토큰 생성 (동일 원본 파일이 여러 매핑으로 분기될 수 있음)
+            tok = f"__EVBH_FILE_TOKEN_{uuid.uuid4().hex}__"
+            token_for_cleaned[(sec_name, i)] = tok
+            token_to_final[tok] = new_cleaned
 
             # 원문 -> 토큰 치환 (주석/뒤따르는 내용 유지)
             new_rest = rest.replace(cleaned, tok, 1)
@@ -134,31 +138,22 @@ def replace_strings(op, ini_contents, matchings):
                     lines[i] = new_ln
             sections[sn] = lines
 
-    # 섹션명 변경 처리 (기존 로직 유지)
+    # 섹션명 변경 처리 (긴 이름 우선 + 경계 검사로 부분 문자열 충돌 방지)
     if section_renames:
-        token_for_old = {
-            old: f"__EVBH_SEC_TOKEN_{uuid.uuid4().hex}__"
-            for old in section_renames.keys()
-        }
+        sorted_old_names = sorted(section_renames.keys(), key=len, reverse=True)
+        rename_map_lower = {k.lower(): v for k, v in section_renames.items()}
+        sec_pattern = re.compile(
+            r"(?<![A-Za-z0-9_.-])("
+            + "|".join(re.escape(old) for old in sorted_old_names)
+            + r")(?![A-Za-z0-9_.-])",
+            re.IGNORECASE,
+        )
 
-        # old -> token
         for sn, lines in sections.items():
             for i, ln in enumerate(lines):
-                new_ln = ln
-                for old, tok in token_for_old.items():
-                    if old in new_ln:
-                        new_ln = new_ln.replace(old, tok)
-                if new_ln != ln:
-                    lines[i] = new_ln
-            sections[sn] = lines
-
-        # token -> final new name
-        for sn, lines in sections.items():
-            for i, ln in enumerate(lines):
-                new_ln = ln
-                for old, tok in token_for_old.items():
-                    if tok in new_ln:
-                        new_ln = new_ln.replace(tok, section_renames[old])
+                new_ln = sec_pattern.sub(
+                    lambda m: rename_map_lower[m.group(1).lower()], ln
+                )
                 if new_ln != ln:
                     lines[i] = new_ln
             sections[sn] = lines

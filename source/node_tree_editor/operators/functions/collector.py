@@ -32,7 +32,7 @@ def collect_result_mappings(node_tree, asset_name):
               ]}
     """
     if node_tree is None:
-        return []
+        return {}
 
     # EVBH_ResultNode 찾기
     result_node = next(
@@ -40,7 +40,7 @@ def collect_result_mappings(node_tree, asset_name):
         None,
     )
     if result_node is None:
-        return []
+        return {}
 
     mappings = {
         "asset_name": asset_name,
@@ -160,7 +160,7 @@ def collect_matching_strings(mappings):
 
     matchings = {}
     if not mappings:
-        return matchings
+        return matchings, ""
 
     asset_name = mappings.get("asset_name", "") or ""
 
