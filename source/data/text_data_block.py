@@ -4,7 +4,9 @@ _asset_text_blocks = set()
 _mod_text_blocks = set()
 
 
-def create_or_replace_text_block(name: str, content: str, type: str):
+def create_or_replace_text_block(
+    name: str, content: str, type: str, attach_to_editor: bool = True
+):
     name = name.replace("\\", "/")
     text = bpy.data.texts.get(name)
     if text is None:
@@ -15,20 +17,21 @@ def create_or_replace_text_block(name: str, content: str, type: str):
 
     # Try to attach to an open Text Editor so the text has a real user
     attached = False
-    for area in bpy.context.screen.areas:
-        if area.type == "TEXT_EDITOR":
-            space = area.spaces.active
-            space.text = text
-            text.use_fake_user = False
+    if attach_to_editor:
+        for area in bpy.context.screen.areas:
+            if area.type == "TEXT_EDITOR":
+                space = area.spaces.active
+                space.text = text
+                text.use_fake_user = False
 
-            # Try to scroll view to top if supported by this Blender version
-            if hasattr(space, "top"):
-                space.top = 0
+                # Try to scroll view to top if supported by this Blender version
+                if hasattr(space, "top"):
+                    space.top = 0
 
-            attached = True
-            break
+                attached = True
+                break
 
-    # If no editor was available, keep fake user to avoid automatic removal
+    # If no editor was available (or deferred), keep fake user to avoid automatic removal
     if not attached:
         text.use_fake_user = True
 

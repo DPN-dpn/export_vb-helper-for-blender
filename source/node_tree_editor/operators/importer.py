@@ -72,7 +72,8 @@ class EVBH_OT_select_mod(Operator):
             return {"FINISHED"}
 
         created_texts = []
-        for p in ini_paths:
+        last_idx = len(ini_paths) - 1
+        for idx, p in enumerate(ini_paths):
             try:
                 rel = os.path.relpath(p, base)
                 text_name = rel.replace("\\", "/")
@@ -80,7 +81,7 @@ class EVBH_OT_select_mod(Operator):
                 text_name = os.path.basename(p).replace("\\", "/")
             content = _read_file_text(p)
             text = text_data_block.create_or_replace_text_block(
-                text_name, content, "MOD"
+                text_name, content, "MOD", attach_to_editor=(idx == last_idx)
             )
             created_texts.append(text)
 

@@ -40,18 +40,30 @@ class EVBH_OT_auto_link(Operator):
         links_created = 0
         assets_with_links = set()
 
-        # 인덱스화된 모드 출력 소켓 풀 (node, socket)
-        mod_out_sockets = []
+        # (소켓 타입, 해시) 기준 O(1) 조회 인덱스 및 기존 링크 집합 구축
+        mod_socket_index = {}
         for m in mod_nodes:
             for out in m.outputs:
-                mod_out_sockets.append(
-                    (
-                        m,
-                        out,
-                        getattr(out.__class__, "bl_idname", ""),
-                        getattr(out, "evbh_hash", "") or None,
+                out_type = getattr(out.__class__, "bl_idname", "")
+                out_hash = getattr(out, "evbh_hash", "") or None
+                if out_hash is None:
+                    continue
+                out_cls = getattr(out, "evbh_classification", "") or None
+                if out_type == "EVBH_TextureSocket":
+                    out_hashes = getattr(out, "evbh_all_hashes", "")
+                    hash_list = (
+                        [h for h in out_hashes.split(",") if h]
+                        if out_hashes
+                        else [str(out_hash)]
                     )
-                )
+                else:
+                    hash_list = [str(out_hash)]
+                for h in hash_list:
+                    mod_socket_index.setdefault((out_type, h), []).append(
+                        (out, out_cls)
+                    )
+
+        existing_links = {(l.from_socket, l.to_socket) for l in node_tree.links}
 
         # 자산 노드의 입력 소켓을 모드 출력과 매칭하여 연결
         for a in asset_nodes:
@@ -59,41 +71,23 @@ class EVBH_OT_auto_link(Operator):
             for inp in list(a.inputs):
                 inp_type = getattr(inp.__class__, "bl_idname", "")
                 inp_hash = getattr(inp, "evbh_hash", "") or None
-                if inp_hash is None:
+                if inp_hash is None or inp.is_linked:
                     continue
-                if inp.is_linked:
+                inp_cls = getattr(inp, "evbh_classification", "") or None
+
+                candidates = mod_socket_index.get((inp_type, str(inp_hash)))
+                if not candidates:
                     continue
-                for m_node, out_sock, out_type, out_hash in mod_out_sockets:
-                    if out_hash is None:
-                        continue
-                    if inp_type != out_type:
-                        continue
-                    if out_type == "EVBH_TextureSocket":
-                        out_hashes = getattr(out_sock, "evbh_all_hashes", "")
-                        if out_hashes:
-                            hash_list = out_hashes.split(",")
-                        else:
-                            hash_list = [str(out_hash)] if out_hash else []
-                        if str(inp_hash) not in hash_list:
-                            continue
-                    else:
-                        if str(inp_hash) != str(out_hash):
-                            continue
-                    
-                    inp_cls = getattr(inp, "evbh_classification", "") or None
-                    out_cls = getattr(out_sock, "evbh_classification", "") or None
+
+                for out_sock, out_cls in candidates:
                     if inp_cls is not None and out_cls is not None:
                         if str(inp_cls) != str(out_cls):
                             continue
-                    # 이미 동일 소켓에 같은 링크가 있지 않은지 확인
-                    already = any(
-                        l.from_socket == out_sock and l.to_socket == inp
-                        for l in node_tree.links
-                    )
-                    if already:
+                    if (out_sock, inp) in existing_links:
                         continue
                     try:
                         node_tree.links.new(out_sock, inp)
+                        existing_links.add((out_sock, inp))
                         links_created += 1
                         asset_had_link = True
                     except Exception:
@@ -130,14 +124,11 @@ class EVBH_OT_auto_link(Operator):
                     except Exception:
                         continue
                 # 중복 링크 방지
-                already = any(
-                    l.from_socket == out_sock and l.to_socket == target_in
-                    for l in node_tree.links
-                )
-                if already:
+                if (out_sock, target_in) in existing_links:
                     continue
                 try:
                     node_tree.links.new(out_sock, target_in)
+                    existing_links.add((out_sock, target_in))
                 except Exception:
                     pass
 

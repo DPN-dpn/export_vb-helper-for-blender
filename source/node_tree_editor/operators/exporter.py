@@ -1,6 +1,7 @@
 import bpy
 from bpy.types import Operator
 from bpy.props import StringProperty
+from collections import deque
 import os
 import re
 import shutil
@@ -67,35 +68,37 @@ def create_ini_contents(op, need_sockets):
                 if sec_name in initial:
                     break
 
-        # 재귀적 참조: 초기 섹션명을 값으로 참조하는 섹션들을 전부 포함
+        # 재귀적 참조: 단일 패스 역참조 맵 + BFS로 초기 섹션명을 참조하는 모든 섹션 수집
+        kv_re = re.compile(r"^(?P<k>[^=]+)=(?P<v>.+)$")
+        ref_to_callers = {}
+        for sec_name in order:
+            lines = sections.get(sec_name, []) or []
+            for ln in lines:
+                m = kv_re.match(ln)
+                if not m:
+                    continue
+                v = m.group("v").strip()
+                v_clean = re.split(r";|#", v)[0].strip().strip('"').strip("'")
+                v_lower = v_clean.lower()
+                if v_lower.startswith("copy "):
+                    v_lower = v_lower[5:].strip()
+                elif v_lower.startswith("ref "):
+                    v_lower = v_lower[4:].strip()
+                if v_lower:
+                    ref_to_callers.setdefault(v_lower, []).append(sec_name)
+
         found = set(initial)
         found_lower = {nm.lower() for nm in found}
-        changed = True
-        kv_re = re.compile(r"^(?P<k>[^=]+)=(?P<v>.+)$")
-        while changed:
-            changed = False
-            for sec_name in order:
-                if sec_name in found:
-                    continue
-                lines = sections.get(sec_name, []) or []
-                for ln in lines:
-                    m = kv_re.match(ln)
-                    if not m:
-                        continue
-                    v = m.group("v").strip()
-                    v_clean = re.split(r";|#", v)[0].strip().strip('"').strip("'")
-                    v_lower = v_clean.lower()
-                    if v_lower.startswith("copy "):
-                        v_lower = v_lower[5:].strip()
-                    elif v_lower.startswith("ref "):
-                        v_lower = v_lower[4:].strip()
-                    if v_lower in found_lower:
-                        found.add(sec_name)
-                        found_lower.add(sec_name.lower())
-                        changed = True
-                        break
-                if changed:
-                    break
+        queue = deque(found_lower)
+        while queue:
+            cur_lower = queue.popleft()
+            for caller in ref_to_callers.get(cur_lower, ()):
+                if caller not in found:
+                    found.add(caller)
+                    caller_l = caller.lower()
+                    if caller_l not in found_lower:
+                        found_lower.add(caller_l)
+                        queue.append(caller_l)
 
         # 무조건 포함해야 하는 특수 섹션들 처리 (Constants, Present, Key~ 등)
         # 및 Present 내부의 CommandList 참조 확인
@@ -162,6 +165,19 @@ def copy_exported_files(op, export_dir, mod_path, matchings):
 
     copied_files = []
     used_names = set()
+    dir_file_cache = {}
+    mod_root_cache = None
+
+    def _get_dir_index(target_dir):
+        norm_d = os.path.normcase(os.path.normpath(target_dir))
+        cached = dir_file_cache.get(norm_d)
+        if cached is None:
+            cached = {}
+            for root, _, files in os.walk(target_dir):
+                for fn in files:
+                    cached.setdefault(fn, os.path.join(root, fn))
+            dir_file_cache[norm_d] = cached
+        return cached
 
     for mod_name, m in (matchings or {}).items():
         sockets = m.get("sockets") or set()
@@ -181,16 +197,11 @@ def copy_exported_files(op, export_dir, mod_path, matchings):
                 if os.path.isabs(orig) and os.path.isfile(orig):
                     src = orig
                 else:
-                    found = None
-                    for root, _, files in os.walk(mod_dir):
-                        if orig_base in files:
-                            found = os.path.join(root, orig_base)
-                            break
+                    found = _get_dir_index(mod_dir).get(orig_base)
                     if not found:
-                        for root, _, files in os.walk(mod_path):
-                            if orig_base in files:
-                                found = os.path.join(root, orig_base)
-                                break
+                        if mod_root_cache is None:
+                            mod_root_cache = _get_dir_index(mod_path)
+                        found = mod_root_cache.get(orig_base)
                     if found:
                         src = found
                     else:

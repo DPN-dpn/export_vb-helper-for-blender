@@ -459,6 +459,26 @@ def _parse_buf_groups_from_ini(ini_path):
     return groups
 
 
+def _pad_buf_bytes(data, vertex_count, actual_stride, expected_stride):
+    """정점 버퍼의 각 레코드 끝에 0 패딩을 추가해 expected_stride로 확장합니다."""
+    try:
+        import numpy as np
+
+        src = np.frombuffer(data, dtype=np.uint8).reshape((vertex_count, actual_stride))
+        dst = np.zeros((vertex_count, expected_stride), dtype=np.uint8)
+        dst[:, :actual_stride] = src
+        return dst.tobytes()
+    except Exception:
+        out = bytearray(vertex_count * expected_stride)
+        src_mv = memoryview(data)
+        dst_mv = memoryview(out)
+        for i in range(vertex_count):
+            s0 = i * actual_stride
+            d0 = i * expected_stride
+            dst_mv[d0 : d0 + actual_stride] = src_mv[s0 : s0 + actual_stride]
+        return out
+
+
 def repack_short_buf_files(op, ini_dir):
     """
     export_vb 실행 전 사전처리:
@@ -498,15 +518,12 @@ def repack_short_buf_files(op, ini_dir):
                     if actual_stride >= expected_stride:
                         continue  # 이상 없음
 
-                    pad_size = expected_stride - actual_stride
-                    padding = b"\x00" * pad_size
                     try:
                         with open(buf_path, "rb") as f:
                             data = f.read()
-                        new_data = bytearray()
-                        for i in range(vertex_count):
-                            new_data += data[i * actual_stride: i * actual_stride + actual_stride]
-                            new_data += padding
+                        new_data = _pad_buf_bytes(
+                            data, vertex_count, actual_stride, expected_stride
+                        )
                         with open(buf_path, "wb") as f:
                             f.write(new_data)
                         total_repacked += 1
