@@ -159,6 +159,78 @@ def _reorder_resources_for_export_vb(op, order, sections):
     return final_order, sections
 
 
+def _sanitize_extra_equals(op, order, sections):
+    """
+    export_vb.py의 parse_ini.py는 '=='가 없는 줄을 line.split('=')로 파싱하므로
+    한 줄에 '='가 2개 이상이면 ValueError가 발생합니다.
+    - [Key*] 섹션의 key/back 바인딩 값 '=' → 'VK_OEM_PLUS' 치환 (3DMigoto 표준 키코드)
+    - 그 외 '=='가 없는 줄의 인라인 주석(';') 안에 '='가 포함된 경우 주석 제거
+    """
+    key_eq_re = re.compile(r"(?<!\S)=(?!\S)")
+    key_fixed = 0
+    comment_stripped = 0
+
+    def _find_comment_start(s):
+        in_single = False
+        in_double = False
+        for idx, ch in enumerate(s):
+            if ch == "'" and not in_double:
+                in_single = not in_single
+            elif ch == '"' and not in_single:
+                in_double = not in_double
+            elif ch == ";" and not in_single and not in_double:
+                return idx
+        return -1
+
+    new_sections = {}
+    for sec_name, lines in sections.items():
+        if not lines:
+            new_sections[sec_name] = lines
+            continue
+
+        is_key_sec = sec_name.lower().startswith("key")
+        updated = []
+        for ln in lines:
+            stripped = ln.strip()
+            if not stripped or stripped.startswith(";"):
+                updated.append(ln)
+                continue
+
+            cur = ln
+
+            # 1) [Key*] 섹션의 key = = / back = = → VK_OEM_PLUS
+            if is_key_sec and "=" in cur:
+                lhs, rhs = cur.split("=", 1)
+                if lhs.strip().lower() in ("key", "back"):
+                    semi = _find_comment_start(rhs)
+                    rhs_code = rhs[:semi] if semi != -1 else rhs
+                    rhs_comment = rhs[semi:] if semi != -1 else ""
+                    new_rhs_code, cnt = key_eq_re.subn("VK_OEM_PLUS", rhs_code)
+                    if cnt > 0:
+                        cur = f"{lhs}={new_rhs_code}{rhs_comment}"
+                        key_fixed += cnt
+
+            # 2) '=='가 없는데 '='가 2개 이상인 줄의 인라인 주석 제거
+            if "==" not in cur and cur.count("=") > 1:
+                semi = _find_comment_start(cur)
+                if semi != -1:
+                    cur = cur[:semi].rstrip()
+                    comment_stripped += 1
+
+            updated.append(cur)
+
+        new_sections[sec_name] = updated
+
+    if key_fixed or comment_stripped:
+        sections = new_sections
+        op.report(
+            {"INFO"},
+            f"export_vb 호환 '=' 전처리 완료: 키 바인딩 {key_fixed}개, 인라인 주석 {comment_stripped}개",
+        )
+
+    return order, sections
+
+
 def preprocess_ini(op, ini_contents):
     if not ini_contents:
         op.report({"INFO"}, "전처리할 ini_contents가 없습니다")
@@ -172,6 +244,9 @@ def preprocess_ini(op, ini_contents):
 
     # !=, >=, <= 연산자 치환
     order, sections = _replace_relational_logic(op, order, sections)
+
+    # export_vb 호환성: key = = 및 인라인 주석 속 '=' 전처리
+    order, sections = _sanitize_extra_equals(op, order, sections)
 
     # export_vb 호환성: Resource 섹션 순서(Position 선행) 재정렬
     order, sections = _reorder_resources_for_export_vb(op, order, sections)
