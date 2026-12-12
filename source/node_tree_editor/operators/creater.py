@@ -386,24 +386,25 @@ def _create_mod_nodes(op, tree):
 
         socket_count = 0
 
-        def _find_hash_recursive(start_sec, visited=None):
+        def _find_hash_and_mfi_recursive(start_sec, visited=None):
             if visited is None:
                 visited = set()
             if start_sec in visited:
-                return None
+                return None, None
             visited.add(start_sec)
 
+            own_mfi = sec_mfi.get(start_sec)
             direct = sec_hashes.get(start_sec)
             if direct:
-                return direct[0]
+                return direct[0], own_mfi
 
             for caller in run_callers.get(start_sec.lower(), ()):
                 if caller == start_sec:
                     continue
-                hv2 = _find_hash_recursive(caller, visited)
+                hv2, mfi2 = _find_hash_and_mfi_recursive(caller, visited)
                 if hv2:
-                    return hv2
-            return None
+                    return hv2, (own_mfi if own_mfi is not None else mfi2)
+            return None, None
 
         def _find_all_hashes_recursive(start_sec, visited=None):
             if visited is None:
@@ -456,8 +457,7 @@ def _create_mod_nodes(op, tree):
                 if other_name == sec_name:
                     continue
                 socket_type, target_key = _BUF_SLOT_MAP[k_lower]
-                mfi = sec_mfi.get(other_name)
-                section_hash = _find_hash_recursive(other_name)
+                section_hash, mfi = _find_hash_and_mfi_recursive(other_name)
                 if section_hash:
                     hash_val, classification = _resolve_real_hash(
                         section_hash, target_key, mfi

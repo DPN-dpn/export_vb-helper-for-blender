@@ -1,6 +1,8 @@
 import bpy
 from bpy.types import Node
 from bpy.props import StringProperty
+import nodeitems_utils
+from nodeitems_utils import NodeCategory, NodeItem
 
 
 class EVBH_ModFileNode(Node):
@@ -18,6 +20,41 @@ class EVBH_ModFileNode(Node):
     def init(self, context):
         self.use_custom_color = True
         self.color = (0.20, 0.17, 0.17)
+
+
+class EVBH_IBMergeNode(Node):
+    bl_idname = "EVBH_IBMergeNode"
+    bl_label = "IB 병합"
+    bl_icon = "LINKED"
+    bl_width_default = 180
+
+    @classmethod
+    def poll(cls, ntree):
+        return getattr(ntree, "bl_idname", "") == "EVBH_NodeTree"
+
+    def init(self, context):
+        self.inputs.new("EVBH_IBSocket", "IB 1")
+        self.outputs.new("EVBH_IBSocket", "IB")
+        self.use_custom_color = True
+        self.color = (0.14, 0.22, 0.28)
+
+    def update(self):
+        # 비어있는 중간 입력 소켓 제거 (마지막 소켓은 항상 1개 유지)
+        for i in range(len(self.inputs) - 1, -1, -1):
+            socket = self.inputs[i]
+            if not socket.is_linked and len(self.inputs) > 1:
+                if i != len(self.inputs) - 1:
+                    self.inputs.remove(socket)
+
+        if self.inputs and self.inputs[-1].is_linked:
+            self.inputs.new("EVBH_IBSocket", f"IB {len(self.inputs) + 1}")
+
+        for i, socket in enumerate(self.inputs):
+            socket.name = f"IB {i + 1}"
+
+    def draw_buttons(self, context, layout):
+        linked_cnt = sum(1 for s in self.inputs if s.is_linked)
+        layout.label(text=f"연결된 IB: {linked_cnt}개")
 
 
 class EVBH_AssetSlotNode(Node):
@@ -85,8 +122,26 @@ class EVBH_ResultNode(Node):
         col.operator("evbh.export_mod", text="내보내기", icon="EXPORT")
 
 
+class EVBH_NodeCategory(NodeCategory):
+    @classmethod
+    def poll(cls, context):
+        return getattr(context.space_data, "tree_type", None) == "EVBH_NodeTree"
+
+
+node_categories = [
+    EVBH_NodeCategory(
+        "EVBH_UTIL",
+        "유틸리티",
+        items=[
+            NodeItem("EVBH_IBMergeNode"),
+        ],
+    ),
+]
+
+
 classes = (
     EVBH_ModFileNode,
+    EVBH_IBMergeNode,
     EVBH_AssetSlotNode,
     EVBH_ResultNode,
 )
@@ -95,8 +150,16 @@ classes = (
 def register():
     for cls in classes:
         bpy.utils.register_class(cls)
+    try:
+        nodeitems_utils.register_node_categories("EVBH_NODES", node_categories)
+    except Exception:
+        pass
 
 
 def unregister():
+    try:
+        nodeitems_utils.unregister_node_categories("EVBH_NODES")
+    except Exception:
+        pass
     for cls in reversed(classes):
         bpy.utils.unregister_class(cls)

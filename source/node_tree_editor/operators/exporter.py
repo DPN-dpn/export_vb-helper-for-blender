@@ -5,7 +5,15 @@ from collections import deque
 import os
 import re
 import shutil
-from .functions import ini_parser, collector, preprocessor, replacer, run_export_vb, fmt_fixer
+from .functions import (
+    ini_parser,
+    collector,
+    preprocessor,
+    replacer,
+    run_export_vb,
+    fmt_fixer,
+    ib_merger,
+)
 
 
 def select_export_path(context, path: str) -> str:
@@ -225,6 +233,9 @@ def copy_exported_files(op, export_dir, mod_path, matchings):
                 repl_list = [{"new_base": orig_base}]
 
             for r_item in repl_list:
+                # IB 병합 대상은 별도 병합 함수에서 ini 순서대로 합쳐 생성하므로 단일 복사 건너뜀
+                if r_item.get("is_merged_ib"):
+                    continue
                 desired_base = r_item.get("new_base") or orig_base
     
                 # 충돌 시 덮어쓰기
@@ -290,14 +301,162 @@ def write_ini_file(op, export_dir, ini_contents, asset_name):
         return None
 
 
+def prepare_merged_ib_groups(op, mod_path, merged_ib_groups, ini_contents):
+    """
+    IB 병합 그룹을 ini 실행 순서대로 정렬하고,
+    각 원본 Resource 섹션명 -> 병합 후 시작 인덱스 오프셋 맵(res_offset_map)을 계산합니다.
+    (replacer.replace_strings() 실행 전에 호출해야 원본 Resource 섹션명을 매칭할 수 있습니다.)
+    """
+    if not merged_ib_groups:
+        return [], {}
+
+    dir_cache = {}
+    meta_cache = {}
+    prepared = []
+    res_offset_map = {}
+
+    # ini_contents 내 Resource 섹션별 filename 역인덱스 (원본 파일 -> [res_sec_lower, ...])
+    filename_to_res = {}
+    fn_re = re.compile(r"^\s*filename\s*=\s*(.+)$", re.IGNORECASE)
+    for sec_name in (ini_contents or {}).get("order", []) or []:
+        if not sec_name.lower().startswith("resource"):
+            continue
+        for ln in (ini_contents.get("sections", {}).get(sec_name) or []):
+            m = fn_re.match(ln)
+            if not m:
+                continue
+            val = re.split(r";|#", m.group(1).strip())[0].strip().strip('"').strip("'")
+            val_norm = os.path.normpath(val).replace("\\", "/").lower()
+            val_base = os.path.basename(val_norm)
+            filename_to_res.setdefault(val_norm, []).append(sec_name.lower())
+            filename_to_res.setdefault(val_base, []).append(sec_name.lower())
+            break
+
+    for grp in merged_ib_groups:
+        new_base = grp.get("new_base")
+        sec_suffix = grp.get("section") or ""
+        sources = grp.get("sources") or []
+        if not new_base or not sources:
+            continue
+
+        # ini 실행 순서대로 정렬 (ini에 없는 항목은 노드 입력 순서 유지)
+        def _sort_key(item_with_idx):
+            orig_idx, src = item_with_idx
+            meta = ib_merger.get_ini_meta_cached(
+                bpy.data.texts, src.get("mod_node_name", ""), meta_cache
+            )
+            pos = ib_merger.get_ib_order_key(meta, src.get("mod_socket_name", ""))
+            if pos is not None:
+                return (0, pos[0], pos[1], orig_idx)
+            return (1, 0, 0, orig_idx)
+
+        ordered_sources = [
+            src for _, src in sorted(enumerate(sources), key=_sort_key)
+        ]
+
+        source_entries = []
+        ordered_names = []
+        cumulative_offset = 0
+
+        for src in ordered_sources:
+            m_name = src.get("mod_node_name", "")
+            s_name = src.get("mod_socket_name", "")
+            src_path = ib_merger.resolve_mod_file(mod_path, m_name, s_name, dir_cache)
+            if not src_path:
+                op.report(
+                    {"WARNING"},
+                    f"병합할 IB 파일을 찾지 못함: {s_name} (mod: {m_name})",
+                )
+                continue
+            meta = ib_merger.get_ini_meta_cached(bpy.data.texts, m_name, meta_cache)
+            ib_fmt = ib_merger.get_ib_format(meta, s_name)
+            idx_count = ib_merger.get_ib_index_count(src_path, ib_fmt)
+
+            # 이 원본 IB에 해당하는 Resource 섹션명들에 현재 누적 오프셋 기록
+            s_norm = os.path.normpath(s_name).replace("\\", "/").lower()
+            s_base = os.path.basename(s_norm)
+            matched_res = filename_to_res.get(s_norm) or filename_to_res.get(s_base) or []
+            for res_l in matched_res:
+                if res_l not in res_offset_map:
+                    res_offset_map[res_l] = cumulative_offset
+
+            source_entries.append((src_path, ib_fmt))
+            ordered_names.append(os.path.basename(s_name))
+            cumulative_offset += idx_count
+
+        if source_entries:
+            prepared.append(
+                {
+                    "new_base": new_base,
+                    "section": sec_suffix,
+                    "source_entries": source_entries,
+                    "ordered_names": ordered_names,
+                }
+            )
+
+    return prepared, res_offset_map
+
+
+def write_merged_ib_files(op, export_dir, prepared_merges, ini_contents):
+    """사전 정렬·계산된 IB 병합 그룹들을 하나의 .ib 파일로 병합해 기록합니다."""
+    if not prepared_merges:
+        return []
+
+    os.makedirs(export_dir, exist_ok=True)
+    created = []
+    sections = (ini_contents or {}).get("sections", {}) or {}
+    fmt_re = re.compile(r"^(\s*format\s*=\s*)(.+)$", re.IGNORECASE)
+
+    for grp in prepared_merges:
+        new_base = grp["new_base"]
+        sec_suffix = grp["section"]
+        source_entries = grp["source_entries"]
+        ordered_names = grp["ordered_names"]
+
+        dst_path = os.path.join(export_dir, new_base)
+        try:
+            merged_cnt, final_fmt = ib_merger.merge_ib_binary_files(
+                source_entries, dst_path
+            )
+        except Exception as e:
+            op.report({"WARNING"}, f"IB 병합 실패: {new_base} ({e})")
+            continue
+
+        if merged_cnt > 0:
+            created.append(dst_path)
+            # 포맷이 R32_UINT로 통일된 경우 병합된 Resource 섹션의 format도 동기화
+            if final_fmt == "R32_UINT" and sec_suffix:
+                target_sec = f"Resource{sec_suffix}"
+                if target_sec in sections:
+                    new_lines = []
+                    for ln in sections[target_sec]:
+                        m = fmt_re.match(ln)
+                        if m:
+                            new_lines.append(f"{m.group(1)}DXGI_FORMAT_R32_UINT")
+                        else:
+                            new_lines.append(ln)
+                    sections[target_sec] = new_lines
+
+            op.report(
+                {"INFO"},
+                f"IB 병합 완료: {new_base} ({merged_cnt}개: {' + '.join(ordered_names)})",
+            )
+
+    return created
+
+
 def create_exported_files(
-    op, export_parent, mod_path, ini_contents, matchings, asset_name
+    op, export_parent, mod_path, ini_contents, matchings, asset_name, prepared_merges=None
 ):
     # 내보내기 폴더 생성
     export_dir = create_exported_folder(op, export_parent, mod_path)
 
     # 파일 복사, 파일명 변경
     copy_exported_files(op, export_dir, mod_path, matchings)
+
+    # IB 병합 파일 생성 (사전 계산된 ini 순서대로 병합)
+    if prepared_merges:
+        write_merged_ib_files(op, export_dir, prepared_merges, ini_contents)
 
     # ini 작성
     write_ini_file(op, export_dir, ini_contents, asset_name)
@@ -357,19 +516,33 @@ class EVBH_OT_export_mod(Operator):
         # 새로 생성될 ini 내용 모으기
         ini_contents = create_ini_contents(self, need_sockets)
 
-        # 교체할 문자열 매칭 모으기
+        # 교체할 문자열 매칭 및 IB 병합 그룹 모으기
         matchings, asset_name = collector.collect_matching_strings(mappings)
+        merged_ib_groups = collector.collect_merged_ib_groups(mappings)
 
         # ini 전처리
         ini_contents = preprocessor.preprocess_ini(self, ini_contents)
 
+        # IB 병합 순서/오프셋 사전 계산 및 drawindexed start_index 보정 (리소스명 치환 전 수행)
+        prepared_merges, res_offset_map = prepare_merged_ib_groups(
+            self, mod_path, merged_ib_groups, ini_contents
+        )
+        if res_offset_map:
+            ib_merger.adjust_drawindexed_offsets(self, ini_contents, res_offset_map)
+
         # ini 문자열 교체
         ini_contents = replacer.replace_strings(self, ini_contents, matchings)
 
-        # 내보내기 파일 생성 (matchings 사용해서 파일명 변경도 처리)
+        # 내보내기 파일 생성 (matchings 사용해서 파일명 변경 및 IB 병합 처리)
         try:
             export_dir = create_exported_files(
-                self, export_path, mod_path, ini_contents, matchings, asset_name
+                self,
+                export_path,
+                mod_path,
+                ini_contents,
+                matchings,
+                asset_name,
+                prepared_merges=prepared_merges,
             )
         except Exception:
             return {"CANCELLED"}
