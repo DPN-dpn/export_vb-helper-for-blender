@@ -563,6 +563,9 @@ class EVBH_OT_export_mod(Operator):
         # ini 문자열 교체
         ini_contents = replacer.replace_strings(self, ini_contents, matchings)
 
+        # export_vb 호환성: 최종 치환된 Resource 섹션명 기준으로 Position 선행 재정렬
+        ini_contents = preprocessor.reorder_resources_for_export_vb(self, ini_contents)
+
         # 내보내기 파일 생성 (matchings 사용해서 파일명 변경 및 IB 병합 처리)
         try:
             export_dir = create_exported_files(

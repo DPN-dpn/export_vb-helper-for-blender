@@ -6,6 +6,7 @@ import re
 from ...data import text_data_block
 from ...core import properties as prep_properties
 from .functions.ini_parser import parse_ini
+from .functions import special_compat
 
 # 사전 컴파일 정규식 (노드 생성 시 반복 컴파일 방지)
 _KV_RE = re.compile(r"^(?P<k>[^=]+)=(?P<v>.+)$")
@@ -490,6 +491,16 @@ def _create_mod_nodes(op, tree):
                         if cls:
                             classification = cls
                         break
+
+            # 특수 포맷 호환(SkeletonMerge / CS 스키닝): 형제 버퍼에서 해시 역추론
+            if socket_type and not hash_val:
+                h, cls = special_compat.infer_hash_from_sibling_buffers(
+                    sec_name, target_key, slot_overrides, _resolve_real_hash
+                )
+                if h:
+                    hash_val = h
+                if cls:
+                    classification = cls
 
             if socket_type is None:
                 continue

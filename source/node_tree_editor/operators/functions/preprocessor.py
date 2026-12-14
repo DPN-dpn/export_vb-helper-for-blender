@@ -1,4 +1,5 @@
 import re
+from . import special_compat
 
 
 def _hsr_resource_cs(op, order, sections):
@@ -231,6 +232,18 @@ def _sanitize_extra_equals(op, order, sections):
     return order, sections
 
 
+def reorder_resources_for_export_vb(op, ini_contents):
+    """replacer 치환 완료 후 최종 섹션명 기준으로 Resource 순서를 Position 선행으로 재정렬합니다."""
+    if not ini_contents:
+        return ini_contents
+    order = list(ini_contents.get("order", []) or [])
+    sections = ini_contents.get("sections", {}) or {}
+    order, sections = _reorder_resources_for_export_vb(op, order, sections)
+    ini_contents["order"] = order
+    ini_contents["sections"] = sections
+    return ini_contents
+
+
 def preprocess_ini(op, ini_contents):
     if not ini_contents:
         op.report({"INFO"}, "전처리할 ini_contents가 없습니다")
@@ -242,14 +255,14 @@ def preprocess_ini(op, ini_contents):
     # 붕스용 CS 리소스 섹션
     order, sections = _hsr_resource_cs(op, order, sections)
 
+    # 특수 포맷 호환(CS 스키닝): 버텍스 버퍼의 format = 제거
+    order, sections = special_compat.strip_vb_format_for_export_vb(op, order, sections)
+
     # !=, >=, <= 연산자 치환
     order, sections = _replace_relational_logic(op, order, sections)
 
     # export_vb 호환성: key = = 및 인라인 주석 속 '=' 전처리
     order, sections = _sanitize_extra_equals(op, order, sections)
-
-    # export_vb 호환성: Resource 섹션 순서(Position 선행) 재정렬
-    order, sections = _reorder_resources_for_export_vb(op, order, sections)
 
     ini_contents["order"] = order
     ini_contents["sections"] = sections
