@@ -274,7 +274,7 @@ def _create_asset_texture_sockets(node, comp):
     if not show_tex and saved_list is not None:
         node.evbh_saved_texture_sockets = json.dumps(saved_list)
 
-    return texture_count, skipped_missing
+    return texture_count
 
 
 def _create_mod_nodes(op, tree):
