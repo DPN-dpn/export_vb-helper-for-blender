@@ -6,7 +6,7 @@ import re
 from ...data import text_data_block
 from ...core import properties as prep_properties
 from .functions.ini_parser import parse_ini
-from .functions import special_compat
+from .functions import special_compat, ib_merger
 
 # 사전 컴파일 정규식 (노드 생성 시 반복 컴파일 방지)
 _KV_RE = re.compile(r"^(?P<k>[^=]+)=(?P<v>.+)$")
@@ -274,7 +274,7 @@ def _create_asset_texture_sockets(node, comp):
     if not show_tex and saved_list is not None:
         node.evbh_saved_texture_sockets = json.dumps(saved_list)
 
-    return texture_count
+    return texture_count, skipped_missing
 
 
 def _create_mod_nodes(op, tree):
@@ -285,6 +285,15 @@ def _create_mod_nodes(op, tree):
     y_step = -80
     y_socket_step = -22
     created_count = 0
+    skipped_missing = 0
+
+    try:
+        mod_path = getattr(bpy.context.scene, "evbh_current_mod_path", "") or getattr(
+            bpy.context.scene, "evbh_mod_path", ""
+        )
+    except Exception:
+        mod_path = ""
+    dir_cache = {}
 
     # 에셋(hash.json) 데이터를 미리 수집하여 해시값 보정에 사용
     asset_blocks = getattr(text_data_block, "_asset_text_blocks", set())
@@ -440,8 +449,15 @@ def _create_mod_nodes(op, tree):
                 elif k == "type":
                     type_token = v
 
-            # type = Buffer 조건 (대소문자 무시)
+            # type = Buffer 조건 (대소문자 무시) 및 실제 파일 존재 여부 검사
             if (type_token or "").lower() != "buffer":
+                continue
+            if not filename:
+                continue
+            if mod_path and not ib_merger.resolve_mod_file(
+                mod_path, text_name, filename, dir_cache
+            ):
+                skipped_missing += 1
                 continue
 
             # 소켓 라벨은 filename 이나 섹션 이름
@@ -513,13 +529,18 @@ def _create_mod_nodes(op, tree):
                 out_sock.evbh_classification = str(classification)
 
         # 모드 노드에 모드 텍스처 소켓 추가
-        socket_count += _create_mod_texture_sockets(
+        tex_added, tex_skipped = _create_mod_texture_sockets(
             node,
             sections,
             ini_idx,
             _resolve_real_hash,
             _find_all_hashes_recursive,
+            mod_path=mod_path,
+            text_name=text_name,
+            dir_cache=dir_cache,
         )
+        socket_count += tex_added
+        skipped_missing += tex_skipped
 
         if socket_count == 0:
             tree.nodes.remove(node)
@@ -529,13 +550,26 @@ def _create_mod_nodes(op, tree):
         y += y_step + socket_count * y_socket_step
         created_count += 1
 
-    op.report({"INFO"}, f"생성된 모드 노드 수: {created_count}")
+    msg = f"생성된 모드 노드 수: {created_count}"
+    if skipped_missing:
+        msg += f" (미존재 파일 슬롯 {skipped_missing}개 제외)"
+    op.report({"INFO"}, msg)
 
 
 def _create_mod_texture_sockets(
-    node, sections, ini_idx, _resolve_real_hash, _find_all_hashes_recursive
+    node,
+    sections,
+    ini_idx,
+    _resolve_real_hash,
+    _find_all_hashes_recursive,
+    mod_path="",
+    text_name="",
+    dir_cache=None,
 ):
     texture_count = 0
+    skipped_missing = 0
+    if dir_cache is None:
+        dir_cache = {}
     tex_refs = ini_idx["tex_refs"]
     sec_hashes = ini_idx["sec_hashes"]
     sec_mfi = ini_idx["sec_mfi"]
@@ -572,8 +606,13 @@ def _create_mod_texture_sockets(
                 v = _COMMENT_SPLIT_RE.split(m.group("v").strip(), 1)[0].strip()
                 filename = v.strip('"')
 
-        # 텍스처 확장자 조건
+        # 텍스처 확장자 조건 및 실제 파일 존재 여부 검사
         if not (filename and filename.lower().endswith((".dds", ".jpg", ".png"))):
+            continue
+        if mod_path and not ib_merger.resolve_mod_file(
+            mod_path, text_name, filename, dir_cache
+        ):
+            skipped_missing += 1
             continue
 
         # 소켓 라벨은 filename 이나 섹션 이름
@@ -691,7 +730,7 @@ def _create_mod_texture_sockets(
     if not show_tex and saved_list is not None:
         node.evbh_saved_texture_sockets = json.dumps(saved_list)
 
-    return texture_count
+    return texture_count, skipped_missing
 
 
 def _create_result_node(tree):
