@@ -13,6 +13,7 @@ from .functions import (
     run_export_vb,
     fmt_fixer,
     ib_merger,
+    special_compat,
 )
 
 
@@ -535,6 +536,36 @@ class EVBH_OT_export_mod(Operator):
             tree, os.path.basename(os.path.dirname(asset_path))
         )
 
+        # Position 없이 IB/Blend/Texcoord만 연결된 파츠 사전 검사 (export_vb 오류 예방)
+        from ...core.preferences import addon_module_name
+
+        prefs = bpy.context.preferences.addons[addon_module_name()].preferences
+        missing_pos_parts = []
+        for entry in mappings.get("inputs", []):
+            for asset in entry.get("asset_node", []):
+                mods = asset.get("mods", [])
+                sock_types = {m.get("mod_socket_type") for m in mods}
+                has_mesh_buf = bool(
+                    sock_types
+                    & {"EVBH_IBSocket", "EVBH_BlendSocket", "EVBH_TexcoordSocket"}
+                )
+                if has_mesh_buf and "EVBH_PositionSocket" not in sock_types:
+                    part_name = asset.get("asset_node_name") or "(이름 없음)"
+                    missing_pos_parts.append(part_name)
+
+        if missing_pos_parts:
+            parts_str = ", ".join(dict.fromkeys(missing_pos_parts))
+            msg = (
+                f"Position 소켓이 연결되지 않은 파츠가 있습니다: {parts_str} "
+                f"(IB/Blend/Texcoord만 연결되면 export_vb 오류가 발생합니다. "
+                f"누락된 버퍼를 수동 연결하거나 해시를 확인해 주세요)"
+            )
+            if prefs.evbh_export_vb_use and prefs.evbh_export_vb:
+                self.report({"ERROR"}, msg)
+                return {"CANCELLED"}
+            else:
+                self.report({"WARNING"}, msg)
+
         # 내보내기에 필요한 소켓만 구분
         need_sockets = collector.collect_need_sockets(mappings)
 
@@ -580,10 +611,12 @@ class EVBH_OT_export_mod(Operator):
         except Exception:
             return {"CANCELLED"}
 
-        # 엵툵 내보내기
-        from ...core.preferences import addon_module_name
+        # 특수 포맷 호환(SkeletonMerge): 원본 본 번호 유지 + skeleton_merge.json 메타데이터 생성
+        special_compat.export_skeleton_merge_metadata(
+            self, export_dir, mod_path, matchings, bpy.data.texts
+        )
 
-        prefs = bpy.context.preferences.addons[addon_module_name()].preferences
+        # 엵툵 내보내기
         if prefs.evbh_export_vb_use and prefs.evbh_export_vb:
             # 1) ini의 Resource stride를 vb0 element 기반으로 수정
             fixed_ini = fmt_fixer.fix_ini_buf_strides(self, export_dir, asset_path)

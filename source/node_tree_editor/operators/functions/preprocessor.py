@@ -127,17 +127,20 @@ def _reorder_resources_for_export_vb(op, order, sections):
         else:
             others.append(sec)
             
-    # resources 내부 정렬: 'position' > 'blend' > 'texcoord' > 기타
+    # resources 내부 정렬: ('position' > 'blend' > 'texcoord' > 기타),
+    # 같은 버퍼 타입 내에서는 긴 섹션명 우선 (export_vb.py의 `if ids in text:` 부분 문자열 오매칭 방지,
+    # 예: ResourceEldredaHairOrnamentPosition 이 ResourceEldredaHairPosition 보다 먼저 오도록)
     def sort_key(x):
         lower_x = x.lower()
         if "position" in lower_x:
-            return 0
+            rank = 0
         elif "blend" in lower_x:
-            return 1
+            rank = 1
         elif "texcoord" in lower_x:
-            return 2
+            rank = 2
         else:
-            return 3
+            rank = 3
+        return (rank, -len(x))
             
     # 기존 순서(stable sort)를 최대한 유지하면서 키를 기준으로 정렬
     resources.sort(key=sort_key)
