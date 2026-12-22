@@ -622,7 +622,7 @@ class EVBH_OT_export_mod(Operator):
             fixed_ini = fmt_fixer.fix_ini_buf_strides(self, export_dir, asset_path)
             if fixed_ini:
                 self.report({"INFO"}, f"총 {fixed_ini}개의 ini stride 값을 수정했습니다")
-            # 2) ini stride보다 짧은 .buf 파일을 0 패딩으로 재패킹
+            # 2) ini stride와 크기가 다른 .buf 파일을 패딩/축소로 재패킹
             repacked = fmt_fixer.repack_short_buf_files(self, export_dir)
             if repacked:
                 self.report({"INFO"}, f"총 {repacked}개의 buf 파일을 재패킹했습니다")

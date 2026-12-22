@@ -395,7 +395,7 @@ def fix_ini_buf_strides(op, ini_dir, asset_path):
 
 
 # ---------------------------------------------------------------------------
-# buf 재패킹: ini stride보다 실제 buf가 짧으면 0 패딩으로 보정
+# buf 재패킹: ini stride와 실제 buf stride가 다르면 0 패딩 또는 트리밍으로 보정
 # ---------------------------------------------------------------------------
 
 def _parse_buf_groups_from_ini(ini_path):
@@ -459,15 +459,18 @@ def _parse_buf_groups_from_ini(ini_path):
     return groups
 
 
-def _pad_buf_bytes(data, vertex_count, actual_stride, expected_stride):
-    """정점 버퍼의 각 레코드 끝에 0 패딩을 추가해 expected_stride로 확장합니다."""
+def _repack_buf_bytes(data, vertex_count, actual_stride, expected_stride):
+    """정점 버퍼의 각 레코드를 expected_stride 크기에 맞게 0 패딩(확장) 또는 앞부분 유지(축소)로 재패킹합니다."""
+    copy_len = min(actual_stride, expected_stride)
     try:
         import numpy as np
 
         src = np.frombuffer(data, dtype=np.uint8).reshape((vertex_count, actual_stride))
-        dst = np.zeros((vertex_count, expected_stride), dtype=np.uint8)
-        dst[:, :actual_stride] = src
-        return dst.tobytes()
+        if actual_stride < expected_stride:
+            dst = np.zeros((vertex_count, expected_stride), dtype=np.uint8)
+            dst[:, :actual_stride] = src
+            return dst.tobytes()
+        return src[:, :expected_stride].tobytes()
     except Exception:
         out = bytearray(vertex_count * expected_stride)
         src_mv = memoryview(data)
@@ -475,15 +478,17 @@ def _pad_buf_bytes(data, vertex_count, actual_stride, expected_stride):
         for i in range(vertex_count):
             s0 = i * actual_stride
             d0 = i * expected_stride
-            dst_mv[d0 : d0 + actual_stride] = src_mv[s0 : s0 + actual_stride]
+            dst_mv[d0 : d0 + copy_len] = src_mv[s0 : s0 + copy_len]
         return out
 
 
 def repack_short_buf_files(op, ini_dir):
     """
     export_vb 실행 전 사전처리:
-    ini의 Resource stride보다 실제 .buf 파일이 짧은 경우 (stride가 잘못 작아진 경우)
-    각 vertex 끝에 0 패딩을 추가해 올바른 크기로 재패킹합니다.
+    ini의 Resource stride와 실제 .buf 파일의 정점당 바이트 크기가 다른 경우
+    - actual_stride < expected_stride: 각 vertex 끝에 0 패딩을 추가해 확장
+    - actual_stride > expected_stride: 각 vertex의 앞 expected_stride 바이트만 유지해 축소
+    하여 올바른 크기로 재패킹합니다.
 
     Position buf 크기 / Position stride = vertex_count 를 기준으로 판단합니다.
     """
@@ -515,13 +520,13 @@ def repack_short_buf_files(op, ini_dir):
                     if vertex_count == 0 or buf_size % vertex_count != 0:
                         continue
                     actual_stride = buf_size // vertex_count
-                    if actual_stride >= expected_stride:
+                    if actual_stride == expected_stride or expected_stride <= 0:
                         continue  # 이상 없음
 
                     try:
                         with open(buf_path, "rb") as f:
                             data = f.read()
-                        new_data = _pad_buf_bytes(
+                        new_data = _repack_buf_bytes(
                             data, vertex_count, actual_stride, expected_stride
                         )
                         with open(buf_path, "wb") as f:
