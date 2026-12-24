@@ -51,6 +51,7 @@ def run_export_vb(op, evbh_export_vb, export_dir, asset_path):
         return
 
     created_paths = []
+    moved_outputs = []
     dest_mod = None
     export_success = False
 
@@ -127,12 +128,16 @@ def run_export_vb(op, evbh_export_vb, export_dir, asset_path):
                                 else:
                                     os.remove(dst)
                             shutil.move(src, dst)
+                            moved_outputs.append(dst)
                         except Exception as e:
                             op.report(
                                 {"WARNING"}, f"output 이동 실패: {src} -> {dst} ({e})"
                             )
                 else:
                     op.report({"WARNING"}, f"output 폴더를 찾지 못함: {output_dir}")
+            elif os.path.isdir(output_dir):
+                for name in os.listdir(output_dir):
+                    moved_outputs.append(os.path.join(output_dir, name))
 
     finally:
         # 정리: 생성한 복사본 제거 및 이동한 mods 제거
@@ -159,3 +164,5 @@ def run_export_vb(op, evbh_export_vb, export_dir, asset_path):
         op.report({"INFO"}, "export_vb 처리 완료")
     else:
         op.report({"ERROR"}, "export_vb 실행 중 오류가 발생했습니다.")
+
+    return moved_outputs

@@ -14,6 +14,7 @@ from .functions import (
     fmt_fixer,
     ib_merger,
     special_compat,
+    skeleton_merge_compat,
 )
 
 
@@ -611,9 +612,17 @@ class EVBH_OT_export_mod(Operator):
         except Exception:
             return {"CANCELLED"}
 
-        # 특수 포맷 호환(SkeletonMerge): 원본 본 번호 유지 + skeleton_merge.json 메타데이터 생성
-        special_compat.export_skeleton_merge_metadata(
-            self, export_dir, mod_path, matchings, bpy.data.texts
+        # 스켈레톤 병합 애드온 호환: SKELETON_MERGE_META 주석 및 skeleton_merge.json 보존/생성
+        ini_out_path = os.path.join(
+            export_dir, f"{asset_name}.ini" if asset_name else "exported.ini"
+        )
+        skel_merge_state = skeleton_merge_compat.export_skeleton_merge_metadata(
+            self,
+            export_dir,
+            mod_path,
+            matchings,
+            bpy.data.texts,
+            ini_out_path=ini_out_path,
         )
 
         # 엵툵 내보내기
@@ -626,9 +635,13 @@ class EVBH_OT_export_mod(Operator):
             repacked = fmt_fixer.repack_short_buf_files(self, export_dir)
             if repacked:
                 self.report({"INFO"}, f"총 {repacked}개의 buf 파일을 재패킹했습니다")
-            run_export_vb.run_export_vb(
+            moved_outputs = run_export_vb.run_export_vb(
                 self, prefs.evbh_export_vb, export_dir, asset_path
             )
+            if skel_merge_state and moved_outputs:
+                skeleton_merge_compat.ensure_skeleton_merge_in_output(
+                    self, moved_outputs, skel_merge_state
+                )
 
         return {"FINISHED"}
 
